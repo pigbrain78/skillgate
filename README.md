@@ -113,11 +113,13 @@ All commands take `--store <dir>` for the state directory
    modules (`os`, `subprocess`, `socket`, …), forbidden builtins
    (`eval`, `exec`, `__import__`, `compile`, `open`, …), dangerous
    attributes, reflection, dynamic import indirection
-   (`importlib.import_module`, bare `import_module`),
+   (`importlib.import_module`, bare `import_module`, and aliased
+   forms — `import importlib as il` / `from importlib import
+   import_module as im`, resolved by alias tracking since the
+   2026-12-09 R2 validator fix),
    introspection dunders. FAIL → deny, and the
    hash joins the deny-list with the violations and a review date
-   (90 days out). Known gap: an aliased importlib
-   (`import importlib as il`) is not caught by the validator.
+   (90 days out).
 5. **Syntax error / empty / non-Python** → `unknown`, never allow.
 6. **Sandbox replay.** Skill-shaped code (defines `repair(context)`)
    is run once in the `drquinn_v3` sandbox + replay engine. Success →
