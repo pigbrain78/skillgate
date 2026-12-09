@@ -112,9 +112,12 @@ All commands take `--store <dir>` for the state directory
 4. **Static gate.** The `drquinn_v3` AST validator, verbatim: forbidden
    modules (`os`, `subprocess`, `socket`, …), forbidden builtins
    (`eval`, `exec`, `__import__`, `compile`, `open`, …), dangerous
-   attributes, reflection, introspection dunders. FAIL → deny, and the
+   attributes, reflection, dynamic import indirection
+   (`importlib.import_module`, bare `import_module`),
+   introspection dunders. FAIL → deny, and the
    hash joins the deny-list with the violations and a review date
-   (90 days out).
+   (90 days out). Known gap: an aliased importlib
+   (`import importlib as il`) is not caught by the validator.
 5. **Syntax error / empty / non-Python** → `unknown`, never allow.
 6. **Sandbox replay.** Skill-shaped code (defines `repair(context)`)
    is run once in the `drquinn_v3` sandbox + replay engine. Success →
