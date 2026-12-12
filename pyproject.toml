@@ -1,0 +1,33 @@
+# SkillGate project metadata. The core scanner is standard-library only
+# (plus the local drquinn_v3 / NexusOne parent projects, imported via
+# sys.path from the workspace -- they are not PyPI dependencies, so this
+# file does not claim a standalone PyPI install of the whole gate).
+# Cedar support is an optional extra; without it the Cedar check fails
+# honestly (CedarUnavailableError), never silently passes.
+#
+# Cedar (the policy language/engine) and cedarpy (its Python bindings)
+# are Apache-2.0 licensed. SkillGate itself remains MIT (see LICENSE).
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "skill-gate"
+version = "1.1.0"
+description = "Pre-execution scanner for Python skills: static analysis, sandbox replay, hash-chained verdict ledger, human approval gate."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = []
+
+[project.optional-dependencies]
+# Apache-2.0. Pinned to the major line this spike was verified against
+# (cedarpy 4.12.2 observed and tested).
+cedar = ["cedarpy>=4.12.2,<5"]
+
+[tool.setuptools.packages.find]
+include = ["skill_gate*"]
+
+[tool.setuptools.package-data]
+skill_gate = ["policies/*.cedar", "policies/*.cedarschema"]

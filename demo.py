@@ -52,6 +52,38 @@ def main() -> int:
         print(f"Verdicts recorded: {len(scanner.ledger.list_verdicts())}")
         print(f"Ledger events: {scanner.ledger.event_count()}")
         print()
+        print("Cedar approval-rule check (policy skillgate-approval-v1):")
+        try:
+            import json as _json
+
+            from skill_gate.cedar_approval import (
+                CedarUnavailableError, analyze_self_approval,
+                compare_on_fixtures, validate_policy,
+            )
+            cases = _json.loads(
+                (PROJECT_ROOT / "fixtures" / "approval" / "approval_cases.json")
+                .read_text(encoding="utf-8"))["cases"]
+            comparison = compare_on_fixtures(cases)
+            analysis = analyze_self_approval()
+            print(f"  schema valid: {validate_policy()['valid']}; "
+                  f"Cedar/Python agreement on approval fixtures: "
+                  f"{comparison['agreement']}; disagreements: "
+                  f"{len(comparison['disagreements'])}")
+            for row in comparison["disagreements"]:
+                print(f"  DISAGREEMENT {row['case']} "
+                      f"policyVersion={row['policyVersion']} "
+                      f"inputHash={row['inputHash']}")
+            print(f"  self-approval analysis: {analysis['checked']} modelled "
+                  f"requests checked, path found: "
+                  f"{analysis['selfApprovalPathFound']}")
+            if comparison["disagreements"] or analysis["selfApprovalPathFound"]:
+                return 1
+        except CedarUnavailableError as exc:
+            # Honest, explicit, and not a pass -- but the core demo is
+            # standard-library only, so it still completes.
+            print(f"  NOT RUN: {exc}")
+
+        print()
         print("A clean verdict means 'no violation found' with the evasion "
               "list attached — never 'proven safe'.")
         return 0

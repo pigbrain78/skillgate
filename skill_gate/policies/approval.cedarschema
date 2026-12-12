@@ -1,0 +1,23 @@
+// Schema for skillgate-approval-v1. Agent is modelled explicitly so a
+// non-human approver is a policy Deny, not a schema error. claimedAuthor
+// is required (empty string = unknown) so the policy validator can
+// guarantee every attribute access.
+entity Human {
+    name: String
+};
+
+entity Agent {
+    name: String
+};
+
+entity QuarantinedSkill {
+    status: String,
+    verdict: String,
+    claimedAuthor: String,
+    contentHash: String
+};
+
+action approve appliesTo {
+    principal: [Human, Agent],
+    resource: [QuarantinedSkill]
+};

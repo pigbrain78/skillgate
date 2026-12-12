@@ -7,8 +7,14 @@ never to a hash or a description alone. The store's rows are never
 deleted; deciding one only changes its status, so the history of
 approvals stays auditable.
 
-An approval requires a non-empty approver name. There is no
-agent self-approval path: an empty approver is rejected.
+The approval rule (``approval_rule.py``, policy version
+``skillgate-approval-v1``, mirrored in Cedar at
+``policies/approval.cedar``): the approver must be a named human, the
+item must still be a pending quarantine, and the approver must not be
+the skill's claimed author -- no self-approval, and no agent approver.
+Names are unauthenticated strings; the rule governs the recorded
+identities (see ``approval_rule`` for the honest limits). Cedar is a
+checker of this rule, never the authority that approves.
 """
 from __future__ import annotations
 
@@ -16,6 +22,7 @@ from pathlib import Path
 
 from drquinn_v3.runtime.governance import PendingApprovalStore
 
+from .approval_rule import python_approval_decision
 from .ledger import APPROVAL_EVENT
 
 
@@ -38,14 +45,29 @@ class ApprovalQueue:
             evaluation=verdict,
         )
 
-    def approve(self, pending_id: str, approver: str) -> dict:
+    def approve(self, pending_id: str, approver: str,
+                approver_kind: str = "human") -> dict:
         """Approve a quarantined skill by named human approval.
 
-        Raises ValueError for a missing approver, KeyError for an
-        unknown id, and ValueError if the item was already decided.
+        Raises ValueError when the approval rule denies (missing or
+        non-human approver, self-approval by the claimed author, item
+        not a pending quarantine), KeyError for an unknown id.
         """
         if not approver or not approver.strip():
             raise ValueError("approval requires a named human approver (--approver <name>)")
+        pending = self.store.get(pending_id)  # KeyError for unknown id
+        evaluation = pending.get("evaluation") or {}
+        decision = python_approval_decision(
+            approver=approver,
+            approver_kind=approver_kind,
+            claimed_author=evaluation.get("claimedAuthor"),
+            status=pending.get("status", ""),
+            verdict=evaluation.get("verdict", ""),
+        )
+        if decision["decision"] != "allow":
+            raise ValueError(
+                "approval denied by rule "
+                f"{decision['policyVersion']}: " + "; ".join(decision["reasons"]))
         record = self.store.decide(pending_id, "approved", approver.strip())
         if self.ledger is not None:
             self.ledger.append(APPROVAL_EVENT, {

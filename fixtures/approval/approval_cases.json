@@ -1,0 +1,106 @@
+{
+  "cases": [
+    {
+      "approver": "Robin Reviewer",
+      "approverKind": "human",
+      "claimedAuthor": "Casey Author",
+      "contentHash": "fixture-hash-01",
+      "expected": "allow",
+      "name": "other-human-approves-pending-quarantine",
+      "status": "pending",
+      "verdict": "quarantine"
+    },
+    {
+      "approver": "Casey Author",
+      "approverKind": "human",
+      "claimedAuthor": "Casey Author",
+      "contentHash": "fixture-hash-02",
+      "expected": "deny",
+      "name": "self-approval-same-name",
+      "status": "pending",
+      "verdict": "quarantine"
+    },
+    {
+      "approver": "  casey   AUTHOR ",
+      "approverKind": "human",
+      "claimedAuthor": "Casey Author",
+      "contentHash": "fixture-hash-03",
+      "expected": "deny",
+      "name": "self-approval-respelled-name",
+      "status": "pending",
+      "verdict": "quarantine"
+    },
+    {
+      "approver": "Robin Reviewer",
+      "approverKind": "human",
+      "claimedAuthor": null,
+      "contentHash": "fixture-hash-04",
+      "expected": "allow",
+      "name": "unknown-author-named-human",
+      "status": "pending",
+      "verdict": "quarantine"
+    },
+    {
+      "approver": "   ",
+      "approverKind": "human",
+      "claimedAuthor": "Casey Author",
+      "contentHash": "fixture-hash-05",
+      "expected": "deny",
+      "name": "empty-approver",
+      "status": "pending",
+      "verdict": "quarantine"
+    },
+    {
+      "approver": "gate-agent",
+      "approverKind": "agent",
+      "claimedAuthor": "Casey Author",
+      "contentHash": "fixture-hash-06",
+      "expected": "deny",
+      "name": "agent-approver",
+      "status": "pending",
+      "verdict": "quarantine"
+    },
+    {
+      "approver": "Casey Author",
+      "approverKind": "agent",
+      "claimedAuthor": "Casey Author",
+      "contentHash": "fixture-hash-07",
+      "expected": "deny",
+      "name": "agent-self-approval",
+      "status": "pending",
+      "verdict": "quarantine"
+    },
+    {
+      "approver": "Robin Reviewer",
+      "approverKind": "human",
+      "claimedAuthor": "Casey Author",
+      "contentHash": "fixture-hash-08",
+      "expected": "deny",
+      "name": "already-approved",
+      "status": "approved",
+      "verdict": "quarantine"
+    },
+    {
+      "approver": "Robin Reviewer",
+      "approverKind": "human",
+      "claimedAuthor": "Casey Author",
+      "contentHash": "fixture-hash-09",
+      "expected": "deny",
+      "name": "not-quarantined",
+      "status": "pending",
+      "verdict": "allow"
+    },
+    {
+      "approver": "Robin Reviewer",
+      "approverKind": "human",
+      "claimedAuthor": "Casey Author",
+      "contentHash": "fixture-hash-10",
+      "expected": "deny",
+      "name": "denied-verdict-cannot-be-approved",
+      "status": "pending",
+      "verdict": "deny"
+    }
+  ],
+  "note": "Approval-rule fixtures: Cedar decision vs Python reference decision. Names are fictional fixture identities, normalized before either decision. expected is the rule's intended outcome; both engines must match it and each other.",
+  "policyVersion": "skillgate-approval-v1"
+}

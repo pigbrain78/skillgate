@@ -5,10 +5,12 @@ run against fixtures, and a verdict — allow, quarantine, deny, or
 unknown — before the code ever goes near real data. The verdict and
 its evidence are sealed in a hash-chained ledger.
 
-Local-only. Standard library only, plus the `drquinn_v3` and NexusOne
-parent projects, imported via `sys.path` (never copied, never
-modified). No network calls. No cloud lookups. Nothing leaves this
-machine.
+Local-only. The core scanner is standard library only, plus the
+`drquinn_v3` and NexusOne parent projects, imported via `sys.path`
+(never copied, never modified). One optional extra exists: `cedarpy`
+for the Cedar approval-policy check below — the core gate neither
+needs it nor silently passes without it. No network calls. No cloud
+lookups. Nothing leaves this machine.
 
 ## Honest limits — read first
 
@@ -67,7 +69,7 @@ not a proof of safety.
 
 ```bash
 cd ~/workspace/SkillGate
-~/workspace/venvs/main-venv/bin/python -m pytest        # 27 tests
+~/workspace/venvs/main-venv/bin/python -m pytest        # 35 tests (4 need optional cedarpy)
 ~/workspace/venvs/main-venv/bin/python demo.py          # fixture pack + ledger check
 ```
 
@@ -91,6 +93,7 @@ python -m skill_gate denylist                 # list the deny-list
 python -m skill_gate allowlist                # list the pattern allow-list
 python -m skill_gate approve <id> --approver "Angela Asher"
 python -m skill_gate allowlist-add skill.py --approver "Angela Asher" --reason "..."
+python -m skill_gate cedar-check   # Cedar vs Python approval rule (optional cedarpy)
 ```
 
 All commands take `--store <dir>` for the state directory
@@ -138,10 +141,61 @@ python -m skill_gate approve dq3_xxxxxxxxxxxx --approver "Angela Asher"
 ```
 
 The approval is recorded in the PendingApprovalStore (the exact code
-that was evaluated is stored with it) and as a ledger event. An empty
-approver is refused; there is no agent self-approval path. Approving
-does not rewrite the original verdict — the history stays as it was,
-with the approval as a separate event.
+that was evaluated is stored with it) and as a ledger event. The rule
+(policy version `skillgate-approval-v1`, in
+`skill_gate/approval_rule.py`): the approver must be a named human,
+the item must still be a pending quarantine, and the approver must
+not be the skill's claimed author — no self-approval, no agent
+approver, no empty name. (Before 1.1.0 only the empty name was
+checked, so a claimed author could approve their own quarantined
+skill by typing their name; that path is now refused where a claimed
+author was recorded.) Names are unauthenticated strings, normalized
+(strip / collapse whitespace / case-fold) before comparison: the rule
+governs the recorded identities, it cannot stop someone typing a
+different name, and with no claimed author recorded there is nothing
+to compare against. Approving does not rewrite the original verdict —
+the history stays as it was, with the approval as a separate event.
+
+## Cedar approval-policy check (optional, Spike C)
+
+The same approval rule is expressed a second time in Cedar —
+`skill_gate/policies/approval.cedar` + `approval.cedarschema` — and
+evaluated with [cedarpy](https://pypi.org/project/cedarpy/) as an
+independent checker:
+
+```bash
+python -m skill_gate cedar-check
+```
+
+It schema-validates the policy, compares Cedar's decision with the
+Python reference decision on `fixtures/approval/approval_cases.json` (10 cases:
+other-human allow, self-approval exact and respelled, unknown author,
+empty approver, agent approver, agent self-approval, already-decided,
+non-quarantine verdicts), and checks for a forbidden self-approval
+path by exhaustive evaluation over the finite modelled domain
+(approver/author ∈ {alice, bob, ''} after normalization, kind ∈
+{human, agent}, status ∈ {pending, approved}, verdict ∈ {quarantine,
+allow} — 72 requests). That is a complete check of the modelled
+domain, not a symbolic proof over all strings; cedarpy exposes no
+symbolic (SymCC) analysis, and the limit is stated, not papered over.
+A negative-control test strips the claimed-author condition from the
+policy and confirms the analysis then finds the self-approval path.
+
+Every disagreement or counterexample is reported with the policy
+version and the SHA-256 input hash of the canonical input, so it can
+be reproduced exactly. Cedar is a checker, never an authority: a
+Cedar Allow approves nothing by itself, approvals still decide in
+Python by a named human, and no external scanner output feeds either
+decision.
+
+cedarpy is an **optional dependency**, declared in `pyproject.toml`
+(`pip install 'skill-gate[cedar]'`, i.e. `cedarpy>=4.12.2,<5`; verified
+against 4.12.2). Without it, `cedar-check` exits non-zero and the
+Cedar functions raise `CedarUnavailableError` — absence is an honest
+failure, never a silent pass; the demo prints an explicit NOT RUN
+line and the four real-Cedar tests report as skipped with the reason.
+Cedar and cedarpy are **Apache-2.0** licensed; SkillGate itself
+remains MIT (see `LICENSE`).
 
 ## The installer problem
 
@@ -171,10 +225,15 @@ strictly local.
 
 ```
 skill_gate/       intake.py  verdicts.py  scanner.py  denylist.py
-                  approvals.py  ledger.py  cli.py
-fixtures/         11 fixtures: benign + hostile + adversarial + malformed
-tests/            11 DESIGN.md §4 scenarios + CLI + deny-list + ledger + intake
-demo.py           fixture pack scan, instant-deny demo, ledger verification
+                  approvals.py  approval_rule.py  cedar_approval.py
+                  ledger.py  cli.py
+                  policies/approval.cedar + approval.cedarschema
+fixtures/         11 scan fixtures + approval/approval_cases.json (10 cases)
+tests/            11 DESIGN.md §4 scenarios + CLI + deny-list + ledger
+                  + intake + Cedar approval-rule checks
+demo.py           fixture pack scan, instant-deny demo, Cedar check,
+                  ledger verification
+pyproject.toml    metadata; optional `cedar` extra (cedarpy, Apache-2.0)
 ```
 
 ## Parent APIs used (imported via sys.path, never copied)
@@ -249,5 +308,8 @@ Coverage: all 11 DESIGN.md §4 scenarios (including the two expected
 misses pinned as documented behaviour), CLI end-to-end (scan, batch,
 batch dedupe, verdicts, denylist, approve flow, allowlist-add flow),
 deny-list persistence and deny-wins-over-allow, ledger chain
-verification and fail-soft behaviour, intake hashing, and the
-no-repair-entry-point case.
+verification and fail-soft behaviour, intake hashing, the
+no-repair-entry-point case, and the Cedar approval rule (Python/Cedar
+agreement on all 10 approval fixtures, 72-request self-approval
+analysis, mutant-policy negative control, claimed-author approval
+refused end-to-end, missing-cedarpy honest failure).

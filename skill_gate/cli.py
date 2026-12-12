@@ -7,6 +7,7 @@
     skill-gate denylist [--store DIR]
     skill-gate allowlist [--store DIR]
     skill-gate allowlist-add <path> --approver <name> --reason <text> [--store DIR]
+    skill-gate cedar-check [--fixtures <approval_cases.json>]
 
 State lives under the state dir (default ./skillgate-state): the
 deny-list and allow-list JSON files, the NexusOne ledger SQLite
@@ -16,7 +17,10 @@ git-ignored; nothing in it is ever pushed anywhere.
 Exit codes: 0 when the requested operation completed (a deny or
 quarantine verdict is a completed scan, not an error); non-zero on
 usage errors, missing files, unknown approval ids, already-decided
-approvals, or a missing approver name.
+approvals, or a missing approver name. ``cedar-check`` exits non-zero
+when the optional cedarpy dependency is absent (an honest failure,
+never a silent pass), when Cedar and the Python approval rule
+disagree on a fixture, or when a self-approval path is found.
 """
 from __future__ import annotations
 
@@ -207,6 +211,51 @@ def _cmd_allowlist_add(args) -> int:
         ledger.close()
 
 
+def _cmd_cedar_check(args) -> int:
+    from .cedar_approval import (
+        CedarUnavailableError, analyze_self_approval, compare_on_fixtures,
+        validate_policy,
+    )
+    fixtures = Path(args.fixtures) if args.fixtures else (
+        Path(__file__).resolve().parents[1] / "fixtures" / "approval" / "approval_cases.json")
+    try:
+        cases = json.loads(fixtures.read_text(encoding="utf-8"))["cases"]
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"error: cannot read approval fixtures {fixtures}: {exc}",
+              file=sys.stderr)
+        return 2
+    try:
+        validation = validate_policy()
+        comparison = compare_on_fixtures(cases)
+        analysis = analyze_self_approval()
+    except CedarUnavailableError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(f"Cedar approval check (policy {comparison['policyVersion']})")
+    print(f"  schema validation: {'valid' if validation['valid'] else validation['errors']}")
+    for row in comparison["cases"]:
+        mark = "agree" if row["agree"] else "DISAGREE"
+        print(f"  {row['case']:<44} python={row['pythonDecision']:<5} "
+              f"cedar={row['cedarDecision']:<5} {mark} "
+              f"inputHash={row['inputHash'][:16]}…")
+    print(f"  agreement: {comparison['agreement']}")
+    for row in comparison["disagreements"]:
+        print(f"  DISAGREEMENT {row['case']}: policyVersion={row['policyVersion']} "
+              f"inputHash={row['inputHash']} python={row['pythonDecision']} "
+              f"cedar={row['cedarDecision']}")
+    print(f"  self-approval analysis: {analysis['method']}; "
+          f"checked={analysis['checked']}; "
+          f"path found: {analysis['selfApprovalPathFound']}")
+    for cx in analysis["counterexamples"]:
+        print(f"  COUNTEREXAMPLE policyVersion={cx['policyVersion']} "
+              f"inputHash={cx['inputHash']} input={cx['input']}")
+    ok = (validation["valid"] and not comparison["disagreements"]
+          and not analysis["selfApprovalPathFound"])
+    print("  Cedar is a checker, not an authority: approvals still "
+          "decide in Python, by a named human.")
+    return 0 if ok else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="skill-gate",
@@ -251,6 +300,16 @@ def build_parser() -> argparse.ArgumentParser:
                              help="why this exact code is a known pattern")
     p_allow_add.add_argument("--store", default=DEFAULT_STORE, help="state directory")
     p_allow_add.set_defaults(func=_cmd_allowlist_add)
+
+    p_cedar = sub.add_parser(
+        "cedar-check",
+        help="compare the Cedar approval policy with the Python rule "
+             "on fixtures and check for a self-approval path "
+             "(requires optional cedarpy)")
+    p_cedar.add_argument("--fixtures", default=None,
+                         help="approval_cases.json path "
+                              "(default: fixtures/approval/approval_cases.json)")
+    p_cedar.set_defaults(func=_cmd_cedar_check)
 
     return parser
 
