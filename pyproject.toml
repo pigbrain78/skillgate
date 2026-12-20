@@ -25,6 +25,9 @@ dependencies = []
 # Apache-2.0. Pinned to the major line this spike was verified against
 # (cedarpy 4.12.2 observed and tested).
 cedar = ["cedarpy>=4.12.2,<5"]
+# Spike D signed approvals (local Ed25519 identity); without it signed
+# approval fails honestly, name-only approval needs no extra deps.
+identity = ["cryptography>=42"]
 
 [tool.setuptools.packages.find]
 include = ["skill_gate*"]

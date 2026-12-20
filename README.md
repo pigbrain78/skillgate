@@ -69,7 +69,7 @@ not a proof of safety.
 
 ```bash
 cd ~/workspace/SkillGate
-~/workspace/venvs/main-venv/bin/python -m pytest        # 35 tests (4 need optional cedarpy)
+~/workspace/venvs/main-venv/bin/python -m pytest        # 40 tests (4 need optional cedarpy)
 ~/workspace/venvs/main-venv/bin/python demo.py          # fixture pack + ledger check
 ```
 
@@ -142,18 +142,29 @@ python -m skill_gate approve dq3_xxxxxxxxxxxx --approver "Angela Asher"
 
 The approval is recorded in the PendingApprovalStore (the exact code
 that was evaluated is stored with it) and as a ledger event. The rule
-(policy version `skillgate-approval-v1`, in
+(policy version `skillgate-approval-v2`, in
 `skill_gate/approval_rule.py`): the approver must be a named human,
 the item must still be a pending quarantine, and the approver must
-not be the skill's claimed author — no self-approval, no agent
-approver, no empty name. (Before 1.1.0 only the empty name was
+not be the skill's claimed author — no self-approval by name or by
+key, no agent approver, no empty name. (Before 1.1.0 only the empty name was
 checked, so a claimed author could approve their own quarantined
 skill by typing their name; that path is now refused where a claimed
 author was recorded.) Names are unauthenticated strings, normalized
 (strip / collapse whitespace / case-fold) before comparison: the rule
 governs the recorded identities, it cannot stop someone typing a
 different name, and with no claimed author recorded there is nothing
-to compare against. Approving does not rewrite the original verdict —
+to compare against. Spike D signed approval closes that gap when
+used: `approve --sign` signs (pending id, content hash, decision,
+timestamp) with the local Ed25519 identity (`skill_gate/local_identity.py`,
+vendored identically from WitnessOS; key in `~/.config/spike-d/`,
+never in a repo; optional `identity` extra), `--require-signed`
+accepts only a registered key, and the same key as the recorded
+author key (`--author-key-fingerprint`) is refused under any display
+name. Ledger events label authentication honestly:
+`unauthenticated-name-only`, `signed-untrusted-key`, or
+`signed-trusted` — never silently upgraded. A signature proves
+key-holder approval, not legal identity. Approving does not rewrite
+the original verdict —
 the history stays as it was, with the approval as a separate event.
 
 ## Cedar approval-policy check (optional, Spike C)
@@ -168,14 +179,16 @@ python -m skill_gate cedar-check
 ```
 
 It schema-validates the policy, compares Cedar's decision with the
-Python reference decision on `fixtures/approval/approval_cases.json` (10 cases:
+Python reference decision on `fixtures/approval/approval_cases.json` (12 cases:
 other-human allow, self-approval exact and respelled, unknown author,
 empty approver, agent approver, agent self-approval, already-decided,
-non-quarantine verdicts), and checks for a forbidden self-approval
+non-quarantine verdicts, self-approval by key under a different
+name, different-key allow), and checks for a forbidden self-approval
 path by exhaustive evaluation over the finite modelled domain
 (approver/author ∈ {alice, bob, ''} after normalization, kind ∈
 {human, agent}, status ∈ {pending, approved}, verdict ∈ {quarantine,
-allow} — 72 requests). That is a complete check of the modelled
+allow} — 72 requests, plus a 9-request key-fingerprint sweep,
+81 total). That is a complete check of the modelled
 domain, not a symbolic proof over all strings; cedarpy exposes no
 symbolic (SymCC) analysis, and the limit is stated, not papered over.
 A negative-control test strips the claimed-author condition from the
@@ -226,9 +239,9 @@ strictly local.
 ```
 skill_gate/       intake.py  verdicts.py  scanner.py  denylist.py
                   approvals.py  approval_rule.py  cedar_approval.py
-                  ledger.py  cli.py
+                  local_identity.py  ledger.py  cli.py
                   policies/approval.cedar + approval.cedarschema
-fixtures/         11 scan fixtures + approval/approval_cases.json (10 cases)
+fixtures/         11 scan fixtures + approval/approval_cases.json (12 cases)
 tests/            11 DESIGN.md §4 scenarios + CLI + deny-list + ledger
                   + intake + Cedar approval-rule checks
 demo.py           fixture pack scan, instant-deny demo, Cedar check,
@@ -310,6 +323,6 @@ batch dedupe, verdicts, denylist, approve flow, allowlist-add flow),
 deny-list persistence and deny-wins-over-allow, ledger chain
 verification and fail-soft behaviour, intake hashing, the
 no-repair-entry-point case, and the Cedar approval rule (Python/Cedar
-agreement on all 10 approval fixtures, 72-request self-approval
+agreement on all 12 approval fixtures, 81-request self-approval
 analysis, mutant-policy negative control, claimed-author approval
 refused end-to-end, missing-cedarpy honest failure).

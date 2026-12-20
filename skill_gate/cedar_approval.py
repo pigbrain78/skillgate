@@ -1,7 +1,7 @@
 """Cedar mirror of the quarantine-approval rule (optional dependency).
 
 The Cedar policy in ``policies/approval.cedar`` (version
-``skillgate-approval-v1``) is a second, independent expression of
+``skillgate-approval-v2``) is a second, independent expression of
 ``approval_rule.python_approval_decision``. This module evaluates it
 with cedarpy, compares the two decisions on fixtures, and checks the
 policy for a forbidden self-approval path.
@@ -64,6 +64,8 @@ def approval_input(
     status: str = "pending",
     verdict: str = "quarantine",
     content_hash: str = "",
+    approver_key_fingerprint: str | None = None,
+    author_key_fingerprint: str | None = None,
 ) -> dict:
     """Canonical (normalized) input both decisions are made over."""
     return {
@@ -73,6 +75,8 @@ def approval_input(
         "status": status,
         "verdict": verdict,
         "contentHash": content_hash or "",
+        "approverKeyFingerprint": (approver_key_fingerprint or "").strip().casefold(),
+        "authorKeyFingerprint": (author_key_fingerprint or "").strip().casefold(),
     }
 
 
@@ -94,6 +98,8 @@ def cedar_approval_decision(
     verdict: str = "quarantine",
     content_hash: str = "",
     policy_text: str | None = None,
+    approver_key_fingerprint: str | None = None,
+    author_key_fingerprint: str | None = None,
 ) -> dict:
     """Evaluate the Cedar policy. Raises CedarUnavailableError if the
     optional cedarpy dependency is absent -- never returns a pass."""
@@ -102,6 +108,8 @@ def cedar_approval_decision(
         approver=approver, approver_kind=approver_kind,
         claimed_author=claimed_author, status=status, verdict=verdict,
         content_hash=content_hash,
+        approver_key_fingerprint=approver_key_fingerprint,
+        author_key_fingerprint=author_key_fingerprint,
     )
     principal_type = "Human" if canonical["approverKind"] == "human" else "Agent"
     request = {
@@ -113,7 +121,8 @@ def cedar_approval_decision(
     entities = [
         {
             "uid": {"type": principal_type, "id": canonical["approver"] or "(unnamed)"},
-            "attrs": {"name": canonical["approver"]},
+            "attrs": {"name": canonical["approver"],
+                      "keyFingerprint": canonical["approverKeyFingerprint"]},
             "parents": [],
         },
         {
@@ -122,6 +131,7 @@ def cedar_approval_decision(
                 "status": canonical["status"],
                 "verdict": canonical["verdict"],
                 "claimedAuthor": canonical["claimedAuthor"],
+                "authorKeyFingerprint": canonical["authorKeyFingerprint"],
                 "contentHash": canonical["contentHash"],
             },
             "parents": [],
@@ -160,9 +170,12 @@ def analyze_self_approval(policy_text: str | None = None) -> dict:
     approver/author names {alice, bob, ''} (already normalized, so
     equality is the only name relation the policy can observe),
     approver kind {human, agent}, status {pending, approved}, verdict
-    {quarantine, allow}: 72 requests. A counterexample is any Allow
-    where the approver is the claimed author, is unnamed, is not
-    human, or the item is not a pending quarantine. This is a complete
+    {quarantine, allow}: 72 requests; plus a key-identity sweep
+    (approver/author key fingerprints {key-a, key-b, ''} with distinct
+    display names alice/bob, human, pending, quarantine): 9 requests,
+    81 total. A counterexample is any Allow where the approver is the
+    claimed author by name or by key, is unnamed, is not human, or
+    the item is not a pending quarantine. This is a complete
     check of the modelled domain, not a symbolic proof over all
     strings; cedarpy exposes no symbolic (SymCC) analysis, and that
     limit is stated rather than papered over.
@@ -192,8 +205,24 @@ def analyze_self_approval(policy_text: str | None = None) -> dict:
                 "inputHash": outcome["inputHash"],
                 "policyVersion": POLICY_VERSION,
             })
+    for approver_fp, author_fp in itertools.product(
+            ["key-a", "key-b", ""], ["key-a", "key-b", ""]):
+        checked += 1
+        outcome = cedar_approval_decision(
+            approver="alice", approver_kind="human", claimed_author="bob",
+            status="pending", verdict="quarantine", policy_text=policy_text,
+            approver_key_fingerprint=approver_fp,
+            author_key_fingerprint=author_fp,
+        )
+        if approver_fp and approver_fp == author_fp \
+                and outcome["decision"] == "allow":
+            counterexamples.append({
+                "input": outcome["input"],
+                "inputHash": outcome["inputHash"],
+                "policyVersion": POLICY_VERSION,
+            })
     return {
-        "method": "exhaustive finite-domain evaluation (72 modelled requests)",
+        "method": "exhaustive finite-domain evaluation (81 modelled requests)",
         "checked": checked,
         "selfApprovalPathFound": bool(counterexamples),
         "counterexamples": counterexamples,
@@ -218,6 +247,8 @@ def compare_on_fixtures(cases: list[dict]) -> dict:
             "claimed_author": case.get("claimedAuthor"),
             "status": case.get("status", "pending"),
             "verdict": case.get("verdict", "quarantine"),
+            "approver_key_fingerprint": case.get("approverKeyFingerprint"),
+            "author_key_fingerprint": case.get("authorKeyFingerprint"),
         }
         python = python_approval_decision(**kwargs)
         cedar = cedar_approval_decision(

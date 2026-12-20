@@ -46,7 +46,9 @@ def test_python_rule_matches_fixture_expectations():
         decision = python_approval_decision(
             approver=case["approver"], approver_kind=case["approverKind"],
             claimed_author=case["claimedAuthor"], status=case["status"],
-            verdict=case["verdict"])
+            verdict=case["verdict"],
+            approver_key_fingerprint=case.get("approverKeyFingerprint"),
+            author_key_fingerprint=case.get("authorKeyFingerprint"))
         assert decision["decision"] == case["expected"], case["name"]
         assert decision["policyVersion"] == POLICY_VERSION
 
@@ -105,7 +107,7 @@ def test_cedar_agrees_with_python_on_all_fixtures():
 
 def test_no_self_approval_path_in_modelled_domain():
     analysis = cedar_approval.analyze_self_approval()
-    assert analysis["checked"] == 72
+    assert analysis["checked"] == 81
     assert analysis["selfApprovalPathFound"] is False
     assert analysis["counterexamples"] == []
 

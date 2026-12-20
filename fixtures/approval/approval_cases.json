@@ -99,8 +99,32 @@
       "name": "denied-verdict-cannot-be-approved",
       "status": "pending",
       "verdict": "deny"
+    },
+    {
+      "approver": "Robin Reviewer",
+      "approverKeyFingerprint": "key-a",
+      "approverKind": "human",
+      "authorKeyFingerprint": "key-a",
+      "claimedAuthor": "Casey Author",
+      "contentHash": "fixture-hash-11",
+      "expected": "deny",
+      "name": "self-approval-by-key-different-name",
+      "status": "pending",
+      "verdict": "quarantine"
+    },
+    {
+      "approver": "Robin Reviewer",
+      "approverKeyFingerprint": "key-b",
+      "approverKind": "human",
+      "authorKeyFingerprint": "key-a",
+      "claimedAuthor": "Casey Author",
+      "contentHash": "fixture-hash-12",
+      "expected": "allow",
+      "name": "different-key-approves",
+      "status": "pending",
+      "verdict": "quarantine"
     }
   ],
   "note": "Approval-rule fixtures: Cedar decision vs Python reference decision. Names are fictional fixture identities, normalized before either decision. expected is the rule's intended outcome; both engines must match it and each other.",
-  "policyVersion": "skillgate-approval-v1"
+  "policyVersion": "skillgate-approval-v2"
 }

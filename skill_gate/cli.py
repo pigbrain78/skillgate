@@ -3,7 +3,7 @@
     skill-gate scan <path> [--author NAME] [--store DIR]
     skill-gate scan --batch <dir> [--store DIR]
     skill-gate verdicts [--store DIR]
-    skill-gate approve <id> --approver <name> [--store DIR]
+    skill-gate approve <id> --approver <name> [--sign] [--require-signed] [--store DIR]
     skill-gate denylist [--store DIR]
     skill-gate allowlist [--store DIR]
     skill-gate allowlist-add <path> --approver <name> --reason <text> [--store DIR]
@@ -33,6 +33,7 @@ from .approvals import ApprovalQueue
 from .denylist import DenyList, PatternAllowList
 from .intake import read_intake
 from .ledger import ALLOWLIST_EVENT, SkillGateLedger
+from .local_identity import IdentityError, IdentityUnavailableError, load_identity
 from .scanner import SkillGateScanner
 from .verdicts import EVASION_CLASSES
 
@@ -143,16 +144,23 @@ def _cmd_approve(args) -> int:
     queue = ApprovalQueue(Path(args.store) / "pending_approvals.db", ledger)
     try:
         try:
-            record = queue.approve(args.id, args.approver)
+            signer = load_identity(args.approver) if args.sign else None
+            record = queue.approve(
+                args.id, args.approver, signer=signer,
+                author_key_fingerprint=args.author_key_fingerprint,
+                registry=args.registry, require_signed=args.require_signed)
         except KeyError:
             print(f"error: no pending approval {args.id}", file=sys.stderr)
             return 2
-        except ValueError as exc:
+        except (ValueError, IdentityError, IdentityUnavailableError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2
         print(f"approved {args.id} by {record['approver']}")
         print(f"  candidate: {record['candidateName']}")
         print(f"  status: {record['status']}")
+        print(f"  authentication: {record.get('authentication')}"
+              + (f" (key {record['approverKeyFingerprint'][:16]}…)"
+                 if record.get("approverKeyFingerprint") else ""))
         print("  recorded as a ledger event; the skill leaves quarantine "
               "by this approval only.")
         return 0
@@ -279,6 +287,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_approve.add_argument("id", help="pending id from the quarantine verdict")
     p_approve.add_argument("--approver", required=True,
                            help="name of the approving human (required)")
+    p_approve.add_argument("--sign", action="store_true",
+                           help="sign with the local identity (~/.config/spike-d/)")
+    p_approve.add_argument("--require-signed", action="store_true",
+                           help="accept only a registered-key signature")
+    p_approve.add_argument("--author-key-fingerprint", default=None,
+                           help="recorded author key fingerprint (self-approval by key check)")
+    p_approve.add_argument("--registry", default=None,
+                           help="public-key registry JSON path")
     p_approve.add_argument("--store", default=DEFAULT_STORE, help="state directory")
     p_approve.set_defaults(func=_cmd_approve)
 

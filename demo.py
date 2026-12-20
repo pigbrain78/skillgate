@@ -52,7 +52,7 @@ def main() -> int:
         print(f"Verdicts recorded: {len(scanner.ledger.list_verdicts())}")
         print(f"Ledger events: {scanner.ledger.event_count()}")
         print()
-        print("Cedar approval-rule check (policy skillgate-approval-v1):")
+        print("Cedar approval-rule check (policy skillgate-approval-v2):")
         try:
             import json as _json
 
