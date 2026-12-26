@@ -76,6 +76,8 @@ def test_list_precedence_most_recent_decision_wins(tmp_path, fixtures_dir):
             "contentHash": intake.content_hash,
             "approver": "Angela Asher",
             "reason": "earlier review",
+            "authentication": "unauthenticated-name-only",
+            "legacyUnsignedOptOut": True,
             "addedDate": "2026-12-01",
             "addedDateTime": "2026-12-01T00:00:00+00:00",
         }}), encoding="utf-8")

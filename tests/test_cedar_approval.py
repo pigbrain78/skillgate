@@ -35,8 +35,20 @@ def test_python_rule_denies_self_approval_and_agent():
     assert python_approval_decision(
         approver="gate-agent", approver_kind="agent",
         claimed_author="Casey Author")["decision"] == "deny"
+    # Fail-closed default: name-only approval is denied (SEC-014)...
     assert python_approval_decision(
-        approver="Robin Reviewer", claimed_author="Casey Author")["decision"] == "allow"
+        approver="Robin Reviewer", claimed_author="Casey Author")["decision"] == "deny"
+    # ...signed-trusted with a recorded, distinct author key allows...
+    assert python_approval_decision(
+        approver="Robin Reviewer", claimed_author="Casey Author",
+        approver_key_fingerprint="key-b", author_key_fingerprint="key-a",
+        signature_mode="signed-trusted")["decision"] == "allow"
+    # ...and the explicit labelled legacy opt-out allows, labelled.
+    legacy = python_approval_decision(
+        approver="Robin Reviewer", claimed_author="Casey Author",
+        allow_legacy_unsigned=True)
+    assert legacy["decision"] == "allow"
+    assert legacy["legacyUnsignedOptOut"] is True
     assert normalize_name("  Casey   AUTHOR ") == "casey author"
     assert normalize_name(None) == ""
 
@@ -48,7 +60,10 @@ def test_python_rule_matches_fixture_expectations():
             claimed_author=case["claimedAuthor"], status=case["status"],
             verdict=case["verdict"],
             approver_key_fingerprint=case.get("approverKeyFingerprint"),
-            author_key_fingerprint=case.get("authorKeyFingerprint"))
+            author_key_fingerprint=case.get("authorKeyFingerprint"),
+            signature_mode=case.get("signatureMode",
+                                    "unauthenticated-name-only"),
+            allow_legacy_unsigned=bool(case.get("legacyUnsignedOptOut")))
         assert decision["decision"] == case["expected"], case["name"]
         assert decision["policyVersion"] == POLICY_VERSION
 
@@ -57,17 +72,23 @@ def test_approval_queue_blocks_claimed_author(scanner, fixtures_dir):
     """End to end: quarantined skill scanned with a claimed author
     cannot be approved by that author, but can by another human."""
     verdict = scanner.scan_file(
-        fixtures_dir / "crashing_skill.py", claimed_author="Casey Author")
+        fixtures_dir / "crashing_skill.py", claimed_author="Casey Author",
+        author_key_fingerprint="aa" * 32)
     assert verdict["verdict"] == "quarantine"
     with pytest.raises(ValueError, match="self-approval"):
         scanner.approvals.approve(verdict["pendingId"], "casey author")
     with pytest.raises(ValueError, match="not human"):
         scanner.approvals.approve(
             verdict["pendingId"], "gate-agent", approver_kind="agent")
-    # Still pending after both denied attempts, then a real approval works.
+    # Still pending after both denied attempts; a name-only approval
+    # is denied by default, the labelled legacy opt-out approves.
     assert scanner.approvals.get(verdict["pendingId"])["status"] == "pending"
-    record = scanner.approvals.approve(verdict["pendingId"], "Robin Reviewer")
+    with pytest.raises(ValueError, match="registered signature required"):
+        scanner.approvals.approve(verdict["pendingId"], "Robin Reviewer")
+    record = scanner.approvals.approve(
+        verdict["pendingId"], "Robin Reviewer", allow_legacy_unsigned=True)
     assert record["status"] == "approved"
+    assert record["legacyUnsignedOptOut"] is True
 
 
 # -- Absence must fail honestly, never silently pass ---------------------
@@ -107,7 +128,7 @@ def test_cedar_agrees_with_python_on_all_fixtures():
 
 def test_no_self_approval_path_in_modelled_domain():
     analysis = cedar_approval.analyze_self_approval()
-    assert analysis["checked"] == 81
+    assert analysis["checked"] == 87
     assert analysis["selfApprovalPathFound"] is False
     assert analysis["counterexamples"] == []
 

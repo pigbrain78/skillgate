@@ -69,7 +69,7 @@ not a proof of safety.
 
 ```bash
 cd ~/workspace/SkillGate
-~/workspace/venvs/main-venv/bin/python -m pytest        # 40 tests (4 need optional cedarpy)
+~/workspace/venvs/main-venv/bin/python -m pytest        # 55 tests (4 need optional cedarpy)
 ~/workspace/venvs/main-venv/bin/python demo.py          # fixture pack + ledger check
 ```
 
@@ -78,10 +78,13 @@ Scan a file:
 ```bash
 python -m skill_gate scan path/to/skill.py
 python -m skill_gate scan --batch fixtures/
-python -m skill_gate scan skill.py --author "Jane Doe"
+python -m skill_gate scan skill.py --author "Jane Doe" --author-key-fingerprint <64-hex>
 ```
 
-Each scan prints a human-readable report and then the verdict as JSON.
+Record the author name and author key fingerprint at scan time:
+they are stored with the verdict and are what a later approval is
+checked against. Each scan prints a human-readable report and then
+the verdict as JSON.
 A deny or quarantine verdict is a completed scan (exit 0); only usage
 errors, missing files, and failed approvals exit non-zero.
 
@@ -91,8 +94,8 @@ Other commands:
 python -m skill_gate verdicts                 # list recorded verdicts
 python -m skill_gate denylist                 # list the deny-list
 python -m skill_gate allowlist                # list the pattern allow-list
-python -m skill_gate approve <id> --approver "Angela Asher"
-python -m skill_gate allowlist-add skill.py --approver "Angela Asher" --reason "..."
+python -m skill_gate approve <id> --approver "Robin Reviewer"   # signed by default
+python -m skill_gate allowlist-add skill.py --approver "Robin Reviewer" --reason "..."  # signed by default
 python -m skill_gate cedar-check   # Cedar vs Python approval rule (optional cedarpy)
 ```
 
@@ -102,12 +105,14 @@ All commands take `--store <dir>` for the state directory
 ## How a verdict is reached
 
 1. **Intake.** SHA-256 content hash + provenance (source path,
-   arrival time, claimed author). The hash is the identity: the
-   deny-list and allow-list are keyed by it, never by file name.
+   arrival time, claimed author, author key fingerprint). The hash
+   is the identity: the deny-list and allow-list are keyed by it,
+   never by file name.
 2. **Deny-list.** A hash already denied is denied instantly, no re-scan.
-3. **Pattern allow-list.** A hash a named human has reviewed and
+3. **Pattern allow-list.** A hash a human has reviewed under the
+   signed-approval rule below (or the labelled legacy opt-out) and
    recorded a reason for is allowed, with the approver and reason on
-   the verdict. When a hash is on both lists, the most recent
+   the verdict. Unsigned, unlabelled pre-v3 entries are not honoured. When a hash is on both lists, the most recent
    decision wins (compared on the recorded timestamp): a human
    review that post-dates the automatic denial supersedes it, and a
    later denial supersedes an earlier allow-listing. Both decisions
@@ -128,44 +133,80 @@ All commands take `--store <dir>` for the state directory
    is run once in the `drquinn_v3` sandbox + replay engine. Success →
    allow. Crash/failure → quarantine, exception recorded, held as a
    pending approval in the `drquinn_v3` PendingApprovalStore.
-7. **Ledger.** Every scan, verdict, approval, and deny-list change is
+7. **Batch scans.** Every submission in a batch gets its own
+   verdict record — own exact-byte hash, source, ledger event, list
+   lookups, and pending approval if quarantined. Only the AST/replay
+   analysis of an exact-byte duplicate is reused (marked
+   `analysisReused`); AST-normalized lookalikes with different bytes
+   (e.g. a comment-only variant of allow-listed code) share nothing
+   and are judged on their own exact hash.
+8. **Ledger.** Every scan, verdict, approval, and deny-list change is
    a NexusOne hash-chained event. If the ledger append fails, the scan
    still produces its verdict and a warning is printed (fail-soft).
 
 ## Quarantine and approval
 
-A quarantined skill leaves quarantine only by named human approval:
+A quarantined skill leaves quarantine only by signed human approval
+by default:
 
 ```bash
-python -m skill_gate approve dq3_xxxxxxxxxxxx --approver "Angela Asher"
+python -m skill_gate scan skill.py --author "Casey Author" --author-key-fingerprint <64-hex>
+python -m skill_gate approve dq3_xxxxxxxxxxxx --approver "Robin Reviewer"
 ```
 
 The approval is recorded in the PendingApprovalStore (the exact code
 that was evaluated is stored with it) and as a ledger event. The rule
-(policy version `skillgate-approval-v2`, in
-`skill_gate/approval_rule.py`): the approver must be a named human,
-the item must still be a pending quarantine, and the approver must
-not be the skill's claimed author — no self-approval by name or by
-key, no agent approver, no empty name. (Before 1.1.0 only the empty name was
-checked, so a claimed author could approve their own quarantined
-skill by typing their name; that path is now refused where a claimed
-author was recorded.) Names are unauthenticated strings, normalized
-(strip / collapse whitespace / case-fold) before comparison: the rule
-governs the recorded identities, it cannot stop someone typing a
-different name, and with no claimed author recorded there is nothing
-to compare against. Spike D signed approval closes that gap when
-used: `approve --sign` signs (pending id, content hash, decision,
-timestamp) with the local Ed25519 identity (`skill_gate/local_identity.py`,
-vendored identically from WitnessOS; key in `~/.config/spike-d/`,
-never in a repo; optional `identity` extra), `--require-signed`
-accepts only a registered key, and the same key as the recorded
-author key (`--author-key-fingerprint`) is refused under any display
-name. Ledger events label authentication honestly:
-`unauthenticated-name-only`, `signed-untrusted-key`, or
-`signed-trusted` — never silently upgraded. A signature proves
-key-holder approval, not legal identity. Approving does not rewrite
-the original verdict —
-the history stays as it was, with the approval as a separate event.
+(policy version `skillgate-approval-v3`, in
+`skill_gate/approval_rule.py`) is fail-closed: the approver must be a
+named human, the item must still be a pending quarantine, the
+approver must not be the skill's claimed author — no self-approval
+by name or by key, no agent approver, no empty name — **and** the
+approval must be `signed-trusted` (an Ed25519 signature over pending
+id, content hash, decision, timestamp and approver, verified against
+a registered key) **and** the submission must carry a recorded
+author key fingerprint to compare against. The author fingerprint
+comes only from the stored submission metadata recorded at scan
+time; there is no approval-time flag to supply or override it, and
+the API refuses a caller-supplied value that differs from the stored
+one. Names are unauthenticated strings, normalized (strip / collapse
+whitespace / case-fold) before comparison; the signature is what
+binds the approval to a registered key. A signature proves
+key-holder approval, not legal identity, and the author fingerprint
+is only as trustworthy as the submission metadata that recorded it.
+
+The only exception is the explicit, labelled legacy opt-out for
+pre-v3 queues, `--allow-legacy-unsigned-approval` (API:
+`allow_legacy_unsigned=True`). It waives the registered-signature
+and recorded-author-key requirements — never the self-approval
+checks — and every record made under it is labelled with its real
+authentication (`unauthenticated-name-only` or
+`signed-untrusted-key`) plus `legacyUnsignedOptOut: true`, in the
+ledger and in CLI output. `require_signed=False` without that flag
+is denied; there is no unlabelled opt-out. Approving does not
+rewrite the original verdict — the history stays as it was, with the
+approval as a separate event.
+
+### SkillGate identity and migration (SEC-025)
+
+SkillGate has its own signer and registry, distinct from the other
+tools that once shared the Spike D identity: the key is
+`~/.config/skillgate/identity.key` (mode 600 in a mode-700
+directory; overrides `SKILLGATE_PRIVATE_KEY_FILE` /
+`SKILLGATE_PRIVATE_KEY_HEX`) and the public-key registry is
+`~/.config/skillgate/registry.json` (override
+`SKILLGATE_REGISTRY_FILE` or `--registry`). The old shared
+`~/.config/spike-d/` locations and `SPIKE_D_*` variables are **not**
+read, with no silent fallback. Migration: provision a fresh
+SkillGate key with the explicit ceremony
+(`skill_gate.local_identity.ensure_local_identity`) and enrol its
+public half in the SkillGate registry — the preferred path. If an
+operator deliberately wants the same key, they copy the key file
+locally themselves (never through chat or a repo) to the new path
+and register the public half in the new registry, understanding the
+key then remains shared. Key material never lives in a repo.
+Signing needs the optional `identity` extra (`cryptography`);
+without it signed approval fails honestly rather than degrading to
+name-only.
 
 ## Cedar approval-policy check (optional, Spike C)
 
@@ -179,16 +220,19 @@ python -m skill_gate cedar-check
 ```
 
 It schema-validates the policy, compares Cedar's decision with the
-Python reference decision on `fixtures/approval/approval_cases.json` (12 cases:
+Python reference decision on `fixtures/approval/approval_cases.json` (17 cases:
 other-human allow, self-approval exact and respelled, unknown author,
 empty approver, agent approver, agent self-approval, already-decided,
 non-quarantine verdicts, self-approval by key under a different
-name, different-key allow), and checks for a forbidden self-approval
+name, different-key allow, unsigned/untrusted/missing-author-key
+denied by default, labelled legacy opt-out allow, legacy opt-out
+still denying self-approval), and checks for a forbidden self-approval
 path by exhaustive evaluation over the finite modelled domain
 (approver/author ∈ {alice, bob, ''} after normalization, kind ∈
 {human, agent}, status ∈ {pending, approved}, verdict ∈ {quarantine,
-allow} — 72 requests, plus a 9-request key-fingerprint sweep,
-81 total). That is a complete check of the modelled
+allow}, signed-trusted with distinct keys — 72 requests, plus a
+9-request key-fingerprint sweep and a 6-request
+signature-mode/legacy-opt-out sweep, 87 total). That is a complete check of the modelled
 domain, not a symbolic proof over all strings; cedarpy exposes no
 symbolic (SymCC) analysis, and the limit is stated, not papered over.
 A negative-control test strips the claimed-author condition from the
@@ -198,7 +242,7 @@ Every disagreement or counterexample is reported with the policy
 version and the SHA-256 input hash of the canonical input, so it can
 be reproduced exactly. Cedar is a checker, never an authority: a
 Cedar Allow approves nothing by itself, approvals still decide in
-Python by a named human, and no external scanner output feeds either
+Python under the signed rule, and no external scanner output feeds either
 decision.
 
 cedarpy is an **optional dependency**, declared in `pyproject.toml`
@@ -214,11 +258,17 @@ remains MIT (see `LICENSE`).
 
 Legitimate installers trip the gate constantly (`subprocess` and
 `open` are normal tools for them). The gate is never tuned by
-deleting rules silently. Instead, a named human reads the exact code
-and allow-lists that one content hash with a recorded reason
-(`allowlist-add`). The entry covers that exact code only — change one
-byte and the hash changes, and the gate denies it again. See
-DESIGN.md §4 scenario 7 and `fixtures/installer_pattern.py`.
+deleting rules silently. Instead, a human reads the exact code and
+allow-lists that one content hash with a recorded reason
+(`allowlist-add`). Allow-listing is an approval under the same
+fail-closed rule as quarantine approval: scan the file first with
+its author metadata, then `allowlist-add` signs by default and is
+accepted only from a registered key distinct from the recorded
+author key (the labelled legacy opt-out aside; unsigned, unlabelled
+entries are refused by the store and not honoured by the scanner).
+The entry covers that exact code only — change one byte and the
+hash changes, and the gate denies it again. See DESIGN.md §4
+scenario 7 and `fixtures/installer_pattern.py`.
 
 ## State
 
@@ -227,7 +277,7 @@ Default state dir `./skillgate-state/` (override with `--store`):
 | File | Contents |
 |---|---|
 | `deny_list.json` | Denied content hashes: reason, violations, added date, review date |
-| `allow_list.json` | Human-reviewed pattern entries: approver, reason, added date |
+| `allow_list.json` | Human-reviewed pattern entries: approver, reason, authentication, approver/author key fingerprints, signature, legacy-opt-out label, added date |
 | `ledger.db` | NexusOne hash-chained ledger (SQLite) |
 | `pending_approvals.db` | drquinn_v3 pending-approval store (SQLite) |
 
@@ -241,7 +291,7 @@ skill_gate/       intake.py  verdicts.py  scanner.py  denylist.py
                   approvals.py  approval_rule.py  cedar_approval.py
                   local_identity.py  ledger.py  cli.py
                   policies/approval.cedar + approval.cedarschema
-fixtures/         11 scan fixtures + approval/approval_cases.json (12 cases)
+fixtures/         11 scan fixtures + approval/approval_cases.json (17 cases)
 tests/            11 DESIGN.md §4 scenarios + CLI + deny-list + ledger
                   + intake + Cedar approval-rule checks
 demo.py           fixture pack scan, instant-deny demo, Cedar check,
@@ -259,8 +309,6 @@ pyproject.toml    metadata; optional `cedar` extra (cedarpy, Apache-2.0)
   limits recorded, not enforced).
 - `.../runtime/replay_engine.py` — `ReplayEngine(sandbox).replay(code,
   context, expected_output)` → `ReplayResult`.
-- `.../runtime/skill_merger.py` — `SkillMerger` (batch dedupe by
-  AST-normalized code hash).
 - `.../runtime/governance.py` — `PendingApprovalStore` (submit /
   list_pending / get / decide). The quarantine path uses the store
   directly; the `ApprovalGatedGovernanceEngine` evaluator is not
@@ -275,7 +323,8 @@ pyproject.toml    metadata; optional `cedar` extra (cedarpy, Apache-2.0)
    way to perform the human review that DESIGN.md §4 scenario 7
    requires (installer pattern → allow after human review). The
    command adds one exact content hash to the pattern allow-list
-   with a named approver and a recorded reason. Precedence when a
+   with a named approver and a recorded reason, under the same
+   signed-approval rule as quarantine approval. Precedence when a
    hash is on both lists: the most recent decision wins (compared on
    the recorded timestamp) — a human review that post-dates the
    automatic denial supersedes it, and a later denial supersedes an
@@ -301,10 +350,11 @@ pyproject.toml    metadata; optional `cedar` extra (cedarpy, Apache-2.0)
    directly** rather than `ApprovalGatedGovernanceEngine.approve()`.
    Same store, same effect; the gated engine's evaluator is not
    needed because Skill Gate's verdict logic replaces it.
-5. **SkillMerger is used only for batch dedupe.** DESIGN.md §4
-   step 4 also describes reputation decay (≥3 trials under 50% →
+5. **Batch analysis reuse is exact-byte only.** DESIGN.md §4 step 4
+   also describes reputation decay (≥3 trials under 50% →
    quarantine); that is not in the §5 first-build scope and is not
-   implemented here.
+   implemented here. Batch verdicts are never copied between
+   submissions (SEC-006).
 6. **Verdicts are listed from the ledger.** `verdicts` reads the
    NexusOne ledger (the single source of truth) rather than a
    separate verdict database.
@@ -319,10 +369,12 @@ Run with the workspace venv (Python 3.12, pytest 9):
 
 Coverage: all 11 DESIGN.md §4 scenarios (including the two expected
 misses pinned as documented behaviour), CLI end-to-end (scan, batch,
-batch dedupe, verdicts, denylist, approve flow, allowlist-add flow),
-deny-list persistence and deny-wins-over-allow, ledger chain
-verification and fail-soft behaviour, intake hashing, the
-no-repair-entry-point case, and the Cedar approval rule (Python/Cedar
-agreement on all 12 approval fixtures, 81-request self-approval
+batch separate-evidence, verdicts, denylist, approve and signed
+allowlist-add flows), deny-list persistence and deny-wins-over-allow,
+ledger chain verification and fail-soft behaviour, intake hashing,
+the no-repair-entry-point case, SEC-006/014/025 regressions
+(normalized-lookalike batch evidence, signed allow-listing, distinct
+SkillGate identity paths), and the Cedar approval rule (Python/Cedar
+agreement on all 17 approval fixtures, 87-request self-approval
 analysis, mutant-policy negative control, claimed-author approval
 refused end-to-end, missing-cedarpy honest failure).

@@ -43,6 +43,9 @@ def make_verdict(
     allow_list_hit: bool = False,
     deny_list_recorded: bool | None = None,
     pending_id: str | None = None,
+    author_key_fingerprint: str | None = None,
+    analysis_reused: bool = False,
+    duplicate_of: str | None = None,
 ) -> dict:
     """Build one verdict record. Every verdict carries the evasion list."""
     if verdict not in VERDICTS:
@@ -53,6 +56,7 @@ def make_verdict(
         "source": source,
         "arrivalTime": arrival_time,
         "claimedAuthor": claimed_author,
+        "authorKeyFingerprint": author_key_fingerprint,
         "reasons": list(reasons),
         "violations": list(violations or []),
         "ast": ast_report,
@@ -65,4 +69,10 @@ def make_verdict(
         "allowListHit": allow_list_hit,
         "denyListRecorded": deny_list_recorded,
         "pendingId": pending_id,
+        # Batch evidence (SEC-006): analysis may be reused for an
+        # exact-byte duplicate, but this verdict record is this
+        # submission's own. duplicateOf names the first submission
+        # of the same exact bytes in the batch, if any.
+        "analysisReused": analysis_reused,
+        "duplicateOf": duplicate_of,
     }

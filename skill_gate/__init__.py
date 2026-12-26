@@ -18,5 +18,5 @@ for _parent in ("ChrysalisDRQuinn", "NexusOne"):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 __all__ = ["__version__"]

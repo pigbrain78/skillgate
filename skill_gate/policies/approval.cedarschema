@@ -1,15 +1,21 @@
-// Schema for skillgate-approval-v2. Agent is modelled explicitly so a
+// Schema for skillgate-approval-v3. Agent is modelled explicitly so a
 // non-human approver is a policy Deny, not a schema error. claimedAuthor
 // is required (empty string = unknown) so the policy validator can
-// guarantee every attribute access.
+// guarantee every attribute access. signatureMode is the authentication
+// mode Python verified; legacyUnsignedOptOut is the explicit labelled
+// compatibility opt-out.
 entity Human {
     name: String,
-    keyFingerprint: String
+    keyFingerprint: String,
+    signatureMode: String,
+    legacyUnsignedOptOut: Bool
 };
 
 entity Agent {
     name: String,
-    keyFingerprint: String
+    keyFingerprint: String,
+    signatureMode: String,
+    legacyUnsignedOptOut: Bool
 };
 
 entity QuarantinedSkill {

@@ -14,7 +14,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "skill-gate"
-version = "1.1.0"
+version = "1.2.0"
 description = "Pre-execution scanner for Python skills: static analysis, sandbox replay, hash-chained verdict ledger, human approval gate."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -25,8 +25,9 @@ dependencies = []
 # Apache-2.0. Pinned to the major line this spike was verified against
 # (cedarpy 4.12.2 observed and tested).
 cedar = ["cedarpy>=4.12.2,<5"]
-# Spike D signed approvals (local Ed25519 identity); without it signed
-# approval fails honestly, name-only approval needs no extra deps.
+# Signed approvals (local Ed25519 identity, ~/.config/skillgate/);
+# without it signed approval fails honestly. Approvals are signed by
+# default; the labelled legacy unsigned opt-out needs no extra deps.
 identity = ["cryptography>=42"]
 
 [tool.setuptools.packages.find]

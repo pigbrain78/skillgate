@@ -1,18 +1,35 @@
-"""Spike D local identity: one Ed25519 key, local only, no network.
+"""SkillGate local identity: one Ed25519 key, local only, no network.
 
-Vendored identically into WitnessOS (``witness/local_identity.py``),
-ReleaseOS (``release/local_identity.py``) and SkillGate
-(``skill_gate/local_identity.py``) so each private repo stays
-self-contained; keep the three copies byte-identical.
+Originally vendored from the Spike D identity module shared with
+WitnessOS and ReleaseOS. Since SEC-025 this copy deliberately
+diverges: SkillGate has its *own* default signer and registry, so a
+key trusted to approve skills is not silently the same key trusted
+by the other tools, and revoking/rotating one does not move the
+others.
 
 The private key never lives in a repo. It is loaded from, in order:
-``SPIKE_D_PRIVATE_KEY_HEX`` (32-byte Ed25519 seed, hex), the file named
-by ``SPIKE_D_PRIVATE_KEY_FILE``, or ``~/.config/spike-d/identity.key``
-(hex seed, mode 600 inside a mode-700 directory). The public-key
-registry is ``~/.config/spike-d/registry.json`` (or
-``SPIKE_D_REGISTRY_FILE``): fingerprint -> {label, publicKeyHex,
+``SKILLGATE_PRIVATE_KEY_HEX`` (32-byte Ed25519 seed, hex), the file
+named by ``SKILLGATE_PRIVATE_KEY_FILE``, or
+``~/.config/skillgate/identity.key`` (hex seed, mode 600 inside a
+mode-700 directory). The public-key registry is
+``~/.config/skillgate/registry.json`` (or
+``SKILLGATE_REGISTRY_FILE``): fingerprint -> {label, publicKeyHex,
 status, createdAt}. A fingerprint is the full sha256 hex of the raw
 32-byte public key.
+
+Migration note (SEC-025): the old shared defaults
+``~/.config/spike-d/identity.key`` / ``registry.json`` and the
+``SPIKE_D_*`` environment variables are *not* read any more, and
+there is no silent fallback to them -- a fallback would keep the
+shared key in force while looking migrated. To migrate, provision a
+fresh SkillGate key with the explicit ceremony
+(``ensure_local_identity``) and enrol its public half in the
+SkillGate registry; that is the preferred path. If an operator
+deliberately wants the same key, they copy the key file locally
+themselves (mode 600, directory 700, never through chat or a repo)
+to the new path or point ``SKILLGATE_PRIVATE_KEY_FILE`` at a chosen
+file, and register the public half in the new registry --
+understanding that the key then remains shared across tools.
 
 Honest limit: a signature proves the holder of this key approved or
 exported the signed bytes. It does not prove legal identity, that the
@@ -35,10 +52,10 @@ from pathlib import Path
 from typing import Any, Dict, Optional, Union
 
 ALGORITHM = "ed25519"
-DEFAULT_DIR = Path.home() / ".config" / "spike-d"
-ENV_KEY_HEX = "SPIKE_D_PRIVATE_KEY_HEX"
-ENV_KEY_FILE = "SPIKE_D_PRIVATE_KEY_FILE"
-ENV_REGISTRY_FILE = "SPIKE_D_REGISTRY_FILE"
+DEFAULT_DIR = Path.home() / ".config" / "skillgate"
+ENV_KEY_HEX = "SKILLGATE_PRIVATE_KEY_HEX"
+ENV_KEY_FILE = "SKILLGATE_PRIVATE_KEY_FILE"
+ENV_REGISTRY_FILE = "SKILLGATE_REGISTRY_FILE"
 
 SIGNED_WARNING = (
     "signed attestation: signature proves the holder of the named key "
@@ -63,7 +80,8 @@ def _ed25519():
         raise IdentityUnavailableError(
             "cryptography is not installed; local identity signing/"
             "verification cannot run and has NOT passed. Install the "
-            "optional 'identity' extra (cryptography) to use Spike D."
+            "optional 'identity' extra (cryptography) to use signed "
+            "SkillGate approvals."
         ) from exc
     return ed25519, serialization
 
@@ -153,23 +171,8 @@ def default_registry_path() -> Path:
     return Path(env).expanduser() if env else DEFAULT_DIR / "registry.json"
 
 
-def load_identity(label: Optional[str] = None) -> LocalIdentity:
-    """Load from env hex, env file, or ~/.config/spike-d/identity.key.
-
-    Raises IdentityError when no key exists; never generates one
-    implicitly, so signing can never silently mint a fresh identity.
-    """
-    hex_seed = os.environ.get(ENV_KEY_HEX)
-    if hex_seed:
-        try:
-            return identity_from_seed(bytes.fromhex(hex_seed.strip()), label)
-        except ValueError as exc:
-            raise IdentityError(f"{ENV_KEY_HEX} is not valid hex seed") from exc
-    path = default_key_path()
-    if not path.exists():
-        raise IdentityError(
-            f"no local identity key at {path} and {ENV_KEY_HEX} unset; "
-            "run the explicit key ceremony (witness identity-init) first")
+def _load_identity_file(path: Path, label: Optional[str]) -> LocalIdentity:
+    """Load a key file, refusing group/other-readable key material."""
     mode = stat.S_IMODE(path.stat().st_mode)
     if mode & 0o077:
         raise IdentityError(
@@ -180,6 +183,40 @@ def load_identity(label: Optional[str] = None) -> LocalIdentity:
     except ValueError as exc:
         raise IdentityError(f"identity key file {path} is not hex seed") from exc
     return identity_from_seed(seed, label)
+
+
+def load_identity(label: Optional[str] = None,
+                  key_path: Optional[Union[str, Path]] = None) -> LocalIdentity:
+    """Load the SkillGate signer.
+
+    With ``key_path``, load exactly that file. Otherwise load from
+    ``SKILLGATE_PRIVATE_KEY_HEX``, the file named by
+    ``SKILLGATE_PRIVATE_KEY_FILE``, or
+    ``~/.config/skillgate/identity.key``. The old shared spike-d
+    locations and ``SPIKE_D_*`` variables are never consulted
+    (SEC-025 migration note in the module docstring).
+
+    Raises IdentityError when no key exists; never generates one
+    implicitly, so signing can never silently mint a fresh identity.
+    """
+    if key_path is not None:
+        path = Path(key_path).expanduser()
+        if not path.exists():
+            raise IdentityError(f"no local identity key at {path}")
+        return _load_identity_file(path, label)
+    hex_seed = os.environ.get(ENV_KEY_HEX)
+    if hex_seed:
+        try:
+            return identity_from_seed(bytes.fromhex(hex_seed.strip()), label)
+        except ValueError as exc:
+            raise IdentityError(f"{ENV_KEY_HEX} is not valid hex seed") from exc
+    path = default_key_path()
+    if not path.exists():
+        raise IdentityError(
+            f"no SkillGate identity key at {path} and {ENV_KEY_HEX} unset; "
+            "run the explicit key ceremony (ensure_local_identity) first. "
+            "The old shared ~/.config/spike-d key is not used (SEC-025)")
+    return _load_identity_file(path, label)
 
 
 def load_registry(path: Optional[Union[str, Path]] = None) -> Dict[str, Any]:
@@ -240,8 +277,9 @@ def ensure_local_identity(label: str = "local-operator", *,
     """
     path = Path(key_path).expanduser() if key_path else default_key_path()
     if path.exists():
-        identity = load_identity(label) if key_path is None else identity_from_seed(
-            bytes.fromhex(path.read_text().strip()), label)
+        # Same permission/format checks as load_identity, explicit
+        # path included: a group/other-readable key is refused.
+        identity = _load_identity_file(path, label)
     else:
         identity = generate_identity(label)
         path.parent.mkdir(parents=True, exist_ok=True)

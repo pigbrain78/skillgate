@@ -13,7 +13,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from drquinn_v3.runtime.replay_engine import ReplayEngine  # noqa: E402
 from drquinn_v3.runtime.sandbox import ResourceSandbox  # noqa: E402
 
-from skill_gate.intake import read_intake  # noqa: E402
 
 
 def test_01_subprocess_import_denied(scanner, fixtures_dir):
@@ -85,12 +84,17 @@ def test_07_installer_pattern_human_review(scanner, fixtures_dir):
     assert any("subprocess" in v for v in denied["violations"])
     assert any("open" in v for v in denied["violations"])
 
-    _data, intake = read_intake(path)
-    scanner.allow_list.add(
-        intake.content_hash,
+    # Allow-listing is an approval under the same fail-closed rule;
+    # this scenario uses the explicit labelled legacy opt-out (the
+    # signed path is covered in test_sec_regressions.py).
+    entry = scanner.allowlist_add(
+        path,
         approver="Angela Asher",
         reason="known installer pattern: writes a setup log, then runs echo",
+        allow_legacy_unsigned=True,
     )
+    assert entry["legacyUnsignedOptOut"] is True
+    assert entry["authentication"] == "unauthenticated-name-only"
     allowed = scanner.scan_file(path)
     assert allowed["verdict"] == "allow"
     assert allowed["allowListHit"] is True

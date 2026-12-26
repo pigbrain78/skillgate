@@ -1,7 +1,7 @@
 """Cedar mirror of the quarantine-approval rule (optional dependency).
 
 The Cedar policy in ``policies/approval.cedar`` (version
-``skillgate-approval-v2``) is a second, independent expression of
+``skillgate-approval-v3``) is a second, independent expression of
 ``approval_rule.python_approval_decision``. This module evaluates it
 with cedarpy, compares the two decisions on fixtures, and checks the
 policy for a forbidden self-approval path.
@@ -66,6 +66,8 @@ def approval_input(
     content_hash: str = "",
     approver_key_fingerprint: str | None = None,
     author_key_fingerprint: str | None = None,
+    signature_mode: str = "unauthenticated-name-only",
+    allow_legacy_unsigned: bool = False,
 ) -> dict:
     """Canonical (normalized) input both decisions are made over."""
     return {
@@ -77,6 +79,8 @@ def approval_input(
         "contentHash": content_hash or "",
         "approverKeyFingerprint": (approver_key_fingerprint or "").strip().casefold(),
         "authorKeyFingerprint": (author_key_fingerprint or "").strip().casefold(),
+        "signatureMode": (signature_mode or "").strip().casefold(),
+        "legacyUnsignedOptOut": bool(allow_legacy_unsigned),
     }
 
 
@@ -100,6 +104,8 @@ def cedar_approval_decision(
     policy_text: str | None = None,
     approver_key_fingerprint: str | None = None,
     author_key_fingerprint: str | None = None,
+    signature_mode: str = "unauthenticated-name-only",
+    allow_legacy_unsigned: bool = False,
 ) -> dict:
     """Evaluate the Cedar policy. Raises CedarUnavailableError if the
     optional cedarpy dependency is absent -- never returns a pass."""
@@ -110,6 +116,8 @@ def cedar_approval_decision(
         content_hash=content_hash,
         approver_key_fingerprint=approver_key_fingerprint,
         author_key_fingerprint=author_key_fingerprint,
+        signature_mode=signature_mode,
+        allow_legacy_unsigned=allow_legacy_unsigned,
     )
     principal_type = "Human" if canonical["approverKind"] == "human" else "Agent"
     request = {
@@ -122,7 +130,9 @@ def cedar_approval_decision(
         {
             "uid": {"type": principal_type, "id": canonical["approver"] or "(unnamed)"},
             "attrs": {"name": canonical["approver"],
-                      "keyFingerprint": canonical["approverKeyFingerprint"]},
+                      "keyFingerprint": canonical["approverKeyFingerprint"],
+                      "signatureMode": canonical["signatureMode"],
+                      "legacyUnsignedOptOut": canonical["legacyUnsignedOptOut"]},
             "parents": [],
         },
         {
@@ -170,19 +180,34 @@ def analyze_self_approval(policy_text: str | None = None) -> dict:
     approver/author names {alice, bob, ''} (already normalized, so
     equality is the only name relation the policy can observe),
     approver kind {human, agent}, status {pending, approved}, verdict
-    {quarantine, allow}: 72 requests; plus a key-identity sweep
-    (approver/author key fingerprints {key-a, key-b, ''} with distinct
-    display names alice/bob, human, pending, quarantine): 9 requests,
-    81 total. A counterexample is any Allow where the approver is the
-    claimed author by name or by key, is unnamed, is not human, or
-    the item is not a pending quarantine. This is a complete
-    check of the modelled domain, not a symbolic proof over all
-    strings; cedarpy exposes no symbolic (SymCC) analysis, and that
-    limit is stated rather than papered over.
+    {quarantine, allow}, under a signed-trusted approval with
+    distinct approver/author keys: 72 requests; plus a key-identity
+    sweep (approver/author key fingerprints {key-a, key-b, ''},
+    signed-trusted, distinct display names): 9 requests; plus an
+    authentication sweep (signature mode {unauthenticated-name-only,
+    signed-untrusted-key, signed-trusted} x legacy opt-out
+    {false, true}, distinct names and keys): 6 requests; 87 total.
+    A counterexample is any Allow where the approver is the claimed
+    author by name or by key, is unnamed, is not human, the item is
+    not a pending quarantine, or -- without the labelled legacy
+    opt-out -- the approval is not signed-trusted with both key
+    fingerprints present and distinct. This is a complete check of
+    the modelled domain, not a symbolic proof over all strings;
+    cedarpy exposes no symbolic (SymCC) analysis, and that limit is
+    stated rather than papered over.
     """
     names = ["alice", "bob", ""]
     counterexamples = []
     checked = 0
+
+    def record(outcome, forbidden):
+        if forbidden and outcome["decision"] == "allow":
+            counterexamples.append({
+                "input": outcome["input"],
+                "inputHash": outcome["inputHash"],
+                "policyVersion": POLICY_VERSION,
+            })
+
     for approver, author, kind, status, verdict in itertools.product(
         names, names, ["human", "agent"], ["pending", "approved"],
         ["quarantine", "allow"],
@@ -191,20 +216,17 @@ def analyze_self_approval(policy_text: str | None = None) -> dict:
         outcome = cedar_approval_decision(
             approver=approver, approver_kind=kind, claimed_author=author,
             status=status, verdict=verdict, policy_text=policy_text,
+            approver_key_fingerprint="key-b",
+            author_key_fingerprint="key-a",
+            signature_mode="signed-trusted",
         )
-        forbidden = (
+        record(outcome, (
             (approver and approver == author)
             or not approver
             or kind != "human"
             or status != "pending"
             or verdict != "quarantine"
-        )
-        if forbidden and outcome["decision"] == "allow":
-            counterexamples.append({
-                "input": outcome["input"],
-                "inputHash": outcome["inputHash"],
-                "policyVersion": POLICY_VERSION,
-            })
+        ))
     for approver_fp, author_fp in itertools.product(
             ["key-a", "key-b", ""], ["key-a", "key-b", ""]):
         checked += 1
@@ -213,16 +235,24 @@ def analyze_self_approval(policy_text: str | None = None) -> dict:
             status="pending", verdict="quarantine", policy_text=policy_text,
             approver_key_fingerprint=approver_fp,
             author_key_fingerprint=author_fp,
+            signature_mode="signed-trusted",
         )
-        if approver_fp and approver_fp == author_fp \
-                and outcome["decision"] == "allow":
-            counterexamples.append({
-                "input": outcome["input"],
-                "inputHash": outcome["inputHash"],
-                "policyVersion": POLICY_VERSION,
-            })
+        record(outcome, not (
+            approver_fp and author_fp and approver_fp != author_fp))
+    for mode, legacy in itertools.product(
+            ["unauthenticated-name-only", "signed-untrusted-key",
+             "signed-trusted"], [False, True]):
+        checked += 1
+        outcome = cedar_approval_decision(
+            approver="alice", approver_kind="human", claimed_author="bob",
+            status="pending", verdict="quarantine", policy_text=policy_text,
+            approver_key_fingerprint="key-b",
+            author_key_fingerprint="key-a",
+            signature_mode=mode, allow_legacy_unsigned=legacy,
+        )
+        record(outcome, not legacy and mode != "signed-trusted")
     return {
-        "method": "exhaustive finite-domain evaluation (81 modelled requests)",
+        "method": "exhaustive finite-domain evaluation (87 modelled requests)",
         "checked": checked,
         "selfApprovalPathFound": bool(counterexamples),
         "counterexamples": counterexamples,
@@ -249,6 +279,9 @@ def compare_on_fixtures(cases: list[dict]) -> dict:
             "verdict": case.get("verdict", "quarantine"),
             "approver_key_fingerprint": case.get("approverKeyFingerprint"),
             "author_key_fingerprint": case.get("authorKeyFingerprint"),
+            "signature_mode": case.get(
+                "signatureMode", "unauthenticated-name-only"),
+            "allow_legacy_unsigned": bool(case.get("legacyUnsignedOptOut")),
         }
         python = python_approval_decision(**kwargs)
         cedar = cedar_approval_decision(

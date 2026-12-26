@@ -45,14 +45,14 @@ def main() -> int:
         print()
         print("Quarantined skill is held as pending "
               f"{quarantined['pendingId']} — it leaves quarantine only by "
-              "named human approval (see `skill-gate approve`).")
+              "signed human approval (see `skill-gate approve`).")
 
         print()
         print(f"Ledger chain valid: {scanner.ledger.verify_chain()}")
         print(f"Verdicts recorded: {len(scanner.ledger.list_verdicts())}")
         print(f"Ledger events: {scanner.ledger.event_count()}")
         print()
-        print("Cedar approval-rule check (policy skillgate-approval-v2):")
+        print("Cedar approval-rule check (policy skillgate-approval-v3):")
         try:
             import json as _json
 
